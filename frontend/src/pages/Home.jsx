@@ -20,7 +20,7 @@ export default function Home() {
           <p>Discover short-term tasks, connect with businesses, earn fairly, and build verified practical experience.</p>
           <div className="hero-actions">
             <Link className="btn primary" to="/jobs">Find Jobs <ArrowRight size={17}/></Link>
-            {user.role === "business" && <Link className="btn outline" to="/post-task">Post a Task</Link>}
+            <Link className="btn outline" to="/post-task">Post a Task</Link>
           </div>
         </div>
         <div className="hero-art">
@@ -33,7 +33,7 @@ export default function Home() {
 
       <section className="quick-grid">
         <Link to="/jobs" className="quick-card pink"><Search/><h3>Find Jobs</h3><p>Explore short-term and project-based work.</p></Link>
-        {user.role === "business" ? <Link to="/post-task" className="quick-card blue"><BriefcaseBusiness/><h3>Post a Task</h3><p>Hire students and skilled professionals.</p></Link> : <Link to="/profile" className="quick-card blue"><UserRound/><h3>My Profile</h3><p>Show your skills and previous experience.</p></Link>}
+        <Link to="/post-task" className="quick-card blue"><BriefcaseBusiness/><h3>Post a Task</h3><p>Post work and hire skilled professionals.</p></Link>
         <Link to="/profile" className="quick-card green"><Target/><h3>Build Skills</h3><p>Track completed work and verified skills.</p></Link>
         <Link to="/jobs" className="quick-card orange"><CircleDollarSign/><h3>Fair Pay</h3><p>See a recommended range for each task.</p></Link>
       </section>

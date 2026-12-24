@@ -39,7 +39,7 @@ export default function JobDetails() {
           <p>{job.description}</p>
           <h2>Required skills</h2>
           <div className="chips">{job.skills.map(s=><span className="chip" key={s}>{s}</span>)}</div>
-          {user.role==="worker" && <button className="btn primary wide" onClick={apply}>Apply Now</button>}
+          <button className="btn primary wide" onClick={apply}>Apply Now</button>
           {message && <div className="alert success">{message}</div>}
         </section>
 

@@ -11,7 +11,7 @@ export default function Messages() {
   const [error,setError]=useState("");
 
   const load=()=>api.messages().then(r=>setMessages(r.messages)).catch(()=>{});
-  useEffect(load,[]);
+  useEffect(()=>{load();},[]);
 
   const send=async e=>{
     e.preventDefault(); setError("");
@@ -29,7 +29,7 @@ export default function Messages() {
       <form className="card message-form" onSubmit={send}>
         <h3>New message</h3>
         {error&&<div className="alert error">{error}</div>}
-        <label>Receiver user ID</label><input value={receiver} onChange={e=>setReceiver(e.target.value)} placeholder="Paste a user's ID"/>
+        <label>Recipient email or user ID</label><input value={receiver} onChange={e=>setReceiver(e.target.value)} placeholder="Email address or 24-character user ID"/>
         <label>Message</label><textarea rows="8" value={text} onChange={e=>setText(e.target.value)} placeholder="Write your message..."/>
         <button className="btn primary"><Send size={17}/> Send</button>
       </form>

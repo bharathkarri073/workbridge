@@ -1,6 +1,11 @@
 import os
+import json
+import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import urlopen
 
 import jwt
 from bson import ObjectId
@@ -15,16 +20,27 @@ load_dotenv()
 app = Flask(__name__)
 CORS(app)
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+MONGO_URI = os.getenv("MONGO_URI")
+if not MONGO_URI:
+    env_file = Path(__file__).with_name(".env")
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            candidate = line.strip()
+            if candidate.startswith(("mongodb://", "mongodb+srv://")):
+                MONGO_URI = candidate
+                break
+MONGO_URI = MONGO_URI or "mongodb://localhost:27017"
 DB_NAME = os.getenv("DB_NAME", "workbridge")
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 
-client = MongoClient(MONGO_URI)
+client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
 db = client[DB_NAME]
 users = db.users
 jobs = db.jobs
 applications = db.applications
 messages = db.messages
+notifications = db.notifications
 
 def clean(doc):
     if not doc:
@@ -65,6 +81,7 @@ def user_public(user):
         "id": str(user["_id"]),
         "name": user.get("name", ""),
         "email": user.get("email", ""),
+        "phone": user.get("phone", ""),
         "role": user.get("role", "worker"),
         "location": user.get("location", ""),
         "bio": user.get("bio", ""),
@@ -80,6 +97,22 @@ def normalize_job(job):
     if j.get("employerId"):
         j["employerId"] = str(j["employerId"])
     return j
+
+def create_notification(user_id, notification_type, message, job_id):
+    notifications.insert_one({
+        "userId": user_id,
+        "type": notification_type,
+        "message": message,
+        "jobId": job_id,
+        "read": False,
+        "createdAt": datetime.now(timezone.utc),
+    })
+
+def normalize_notification(notification):
+    item = clean(notification)
+    item["userId"] = str(item["userId"])
+    item["jobId"] = str(item["jobId"])
+    return item
 
 @app.get("/api/health")
 def health():
@@ -105,6 +138,7 @@ def register():
         "email": email,
         "password": generate_password_hash(data["password"]),
         "role": role,
+        "phone": str(data.get("phone", "")).strip(),
         "location": data.get("location", ""),
         "bio": data.get("bio", ""),
         "skills": data.get("skills", []),
@@ -130,6 +164,59 @@ def login():
 
     return jsonify({"token": token_for(user), "user": user_public(user)})
 
+@app.post("/api/auth/google")
+def google_login():
+    if not GOOGLE_CLIENT_ID:
+        return jsonify({"error": "Google sign-in is not configured. Use email and password for now."}), 503
+
+    credential = (request.get_json() or {}).get("credential", "").strip()
+    if not credential:
+        return jsonify({"error": "Google credential is required"}), 400
+
+    try:
+        query = urlencode({"id_token": credential})
+        with urlopen(f"https://oauth2.googleapis.com/tokeninfo?{query}", timeout=10) as response:
+            claims = json.load(response)
+    except Exception:
+        return jsonify({"error": "Google sign-in could not verify this account"}), 401
+
+    if (
+        claims.get("aud") != GOOGLE_CLIENT_ID
+        or claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com")
+        or int(claims.get("exp", 0)) <= int(time.time())
+        or claims.get("email_verified") not in (True, "true")
+        or not claims.get("email")
+        or not claims.get("sub")
+    ):
+        return jsonify({"error": "Google account verification failed"}), 401
+
+    email = claims["email"].strip().lower()
+    user = users.find_one({"googleId": claims["sub"]}) or users.find_one({"email": email})
+    if user:
+        if user.get("googleId") != claims["sub"]:
+            users.update_one({"_id": user["_id"]}, {"$set": {"googleId": claims["sub"]}})
+            user["googleId"] = claims["sub"]
+    else:
+        user = {
+            "name": claims.get("name") or email.split("@", 1)[0],
+            "email": email,
+            "googleId": claims["sub"],
+            "password": generate_password_hash(os.urandom(32).hex()),
+            "role": "worker",
+            "location": "",
+            "bio": "",
+            "skills": [],
+            "availability": "Flexible",
+            "experience": [],
+            "completedTasks": 0,
+            "verifiedSkills": [],
+            "createdAt": datetime.now(timezone.utc),
+        }
+        result = users.insert_one(user)
+        user["_id"] = result.inserted_id
+
+    return jsonify({"token": token_for(user), "user": user_public(user)})
+
 @app.get("/api/me")
 @auth_required
 def me(user):
@@ -139,8 +226,10 @@ def me(user):
 @auth_required
 def update_me(user):
     data = request.get_json() or {}
-    allowed = ["name", "location", "bio", "skills", "availability"]
+    allowed = ["name", "phone", "location", "bio", "skills", "availability"]
     update = {k: data[k] for k in allowed if k in data}
+    if "phone" in update:
+        update["phone"] = str(update["phone"]).strip()
     if "skills" in update and isinstance(update["skills"], str):
         update["skills"] = [x.strip() for x in update["skills"].split(",") if x.strip()]
     users.update_one({"_id": user["_id"]}, {"$set": update})
@@ -185,12 +274,58 @@ def get_job(job_id):
     }
     return jsonify({"job": data})
 
+@app.get("/api/jobs/<job_id>/applicants")
+@auth_required
+def job_applicants(user, job_id):
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        return jsonify({"error": "Invalid job id"}), 400
+
+    job = jobs.find_one({"_id": oid})
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if job["employerId"] != user["_id"]:
+        return jsonify({"error": "Only the task owner can view applicants"}), 403
+
+    output = []
+    for application in applications.find({"jobId": oid}).sort("createdAt", -1):
+        candidate = users.find_one({"_id": application["workerId"]})
+        if candidate:
+            output.append({
+                "id": str(candidate["_id"]),
+                "name": candidate.get("name", "Applicant"),
+                "email": candidate.get("email", ""),
+                "phone": candidate.get("phone", ""),
+                "location": candidate.get("location", ""),
+                "skills": candidate.get("skills", []),
+                "status": application.get("status", "applied"),
+                "appliedAt": application.get("createdAt"),
+            })
+    return jsonify({"applicants": output})
+
+@app.delete("/api/jobs/<job_id>")
+@auth_required
+def delete_job(user, job_id):
+    try:
+        oid = ObjectId(job_id)
+    except Exception:
+        return jsonify({"error": "Invalid job id"}), 400
+
+    job = jobs.find_one({"_id": oid})
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    if job["employerId"] != user["_id"]:
+        return jsonify({"error": "Only the task owner can delete this task"}), 403
+
+    jobs.delete_one({"_id": oid, "employerId": user["_id"]})
+    applications.delete_many({"jobId": oid})
+    notifications.delete_many({"jobId": oid})
+    return jsonify({"message": "Task deleted"})
+
 @app.post("/api/jobs")
 @auth_required
 def create_job(user):
-    if user.get("role") != "business":
-        return jsonify({"error": "Only business accounts can post tasks"}), 403
-
     data = request.get_json() or {}
     required = ["title", "description", "skills", "budgetMin", "budgetMax", "duration", "location", "category"]
     if any(k not in data or data[k] in ["", None] for k in required):
@@ -216,6 +351,20 @@ def create_job(user):
     }
     result = jobs.insert_one(job)
     job["_id"] = result.inserted_id
+    worker_ids = [worker["_id"] for worker in users.find(
+        {"role": "worker", "_id": {"$ne": user["_id"]}},
+        {"_id": 1},
+    )]
+    if worker_ids:
+        now = datetime.now(timezone.utc)
+        notifications.insert_many([{
+            "userId": worker_id,
+            "type": "new_job",
+            "message": f"A new task was posted: {job['title']}",
+            "jobId": result.inserted_id,
+            "read": False,
+            "createdAt": now,
+        } for worker_id in worker_ids])
     return jsonify({"job": normalize_job(job)}), 201
 
 @app.get("/api/jobs/<job_id>/match")
@@ -271,8 +420,6 @@ def fair_pay(job_id):
 @app.post("/api/jobs/<job_id>/apply")
 @auth_required
 def apply_job(user, job_id):
-    if user.get("role") != "worker":
-        return jsonify({"error": "Only workers can apply"}), 403
     try:
         oid = ObjectId(job_id)
     except Exception:
@@ -281,6 +428,8 @@ def apply_job(user, job_id):
     job = jobs.find_one({"_id": oid})
     if not job:
         return jsonify({"error": "Job not found"}), 404
+    if job.get("employerId") == user["_id"]:
+        return jsonify({"error": "You cannot apply to your own task"}), 403
 
     if applications.find_one({"jobId": oid, "workerId": user["_id"]}):
         return jsonify({"error": "You already applied"}), 409
@@ -293,6 +442,12 @@ def apply_job(user, job_id):
     }
     applications.insert_one(app_doc)
     jobs.update_one({"_id": oid}, {"$inc": {"applicants": 1}})
+    create_notification(
+        job["employerId"],
+        "application",
+        f"A user applied for: {job['title']}",
+        oid,
+    )
     return jsonify({"message": "Application submitted"})
 
 @app.get("/api/my/applications")
@@ -312,7 +467,33 @@ def my_applications(user):
 @auth_required
 def my_jobs(user):
     docs = jobs.find({"employerId": user["_id"]}).sort("createdAt", -1)
-    return jsonify({"jobs": [normalize_job(x) for x in docs]})
+    output = []
+    for job in docs:
+        item = normalize_job(job)
+        item["applicants"] = applications.count_documents({"jobId": job["_id"]})
+        output.append(item)
+    return jsonify({"jobs": output})
+
+@app.get("/api/notifications")
+@auth_required
+def get_notifications(user):
+    docs = notifications.find({"userId": user["_id"]}).sort("createdAt", -1).limit(50)
+    return jsonify({"notifications": [normalize_notification(item) for item in docs]})
+
+@app.patch("/api/notifications/<notification_id>/read")
+@auth_required
+def mark_notification_read(user, notification_id):
+    try:
+        oid = ObjectId(notification_id)
+    except Exception:
+        return jsonify({"error": "Invalid notification id"}), 400
+    result = notifications.update_one(
+        {"_id": oid, "userId": user["_id"]},
+        {"$set": {"read": True}},
+    )
+    if not result.matched_count:
+        return jsonify({"error": "Notification not found"}), 404
+    return jsonify({"message": "Notification marked as read"})
 
 @app.get("/api/messages")
 @auth_required
@@ -335,17 +516,20 @@ def send_message(user):
     data = request.get_json() or {}
     if not data.get("receiverId") or not data.get("text"):
         return jsonify({"error": "Receiver and message are required"}), 400
+    receiver_ref = str(data["receiverId"]).strip()
     try:
-        receiver = ObjectId(data["receiverId"])
+        receiver = users.find_one({"_id": ObjectId(receiver_ref)})
     except Exception:
-        return jsonify({"error": "Invalid receiver"}), 400
+        receiver = None
 
-    if not users.find_one({"_id": receiver}):
-        return jsonify({"error": "Receiver not found"}), 404
+    if not receiver:
+        receiver = users.find_one({"email": receiver_ref.lower()})
+    if not receiver:
+        return jsonify({"error": "Recipient not found. Use a registered email or user ID."}), 404
 
     msg = {
         "senderId": user["_id"],
-        "receiverId": receiver,
+        "receiverId": receiver["_id"],
         "text": data["text"].strip(),
         "createdAt": datetime.now(timezone.utc),
     }
@@ -423,4 +607,9 @@ def seed():
     })
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(host="127.0.0.1", port=int(os.getenv("PORT", "5000")))
+
+if __name__ == "__main__":
+    from waitress import serve
+
+    serve(app, host="0.0.0.0", port=int(os.getenv("PORT", "5000")))

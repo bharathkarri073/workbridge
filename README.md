@@ -34,6 +34,7 @@ pip install -r requirements.txt
 Copy `.env.example` to `.env` and set:
 - MONGO_URI
 - JWT_SECRET
+- GOOGLE_CLIENT_ID (optional; required for Google sign-in)
 
 Run:
 ```bash
@@ -57,8 +58,8 @@ You can change it in `frontend/.env`.
 ## Demo flow
 1. Register a worker account.
 2. Register a business account in a second browser/incognito window.
-3. Business posts a task.
-4. Worker browses jobs and applies.
+3. Any signed-in user posts a task.
+4. Any signed-in user browses jobs and applies.
 5. Open a job to see matching and fair-pay information.
 6. Update worker skills/profile.
 7. Use Messages to demonstrate communication.
@@ -66,5 +67,13 @@ You can change it in `frontend/.env`.
 ## Production deployment
 Frontend can be deployed to Vercel/Netlify.
 Backend can be deployed to Render/Railway.
-Use MongoDB Atlas for the database.
-Set the frontend API URL to the deployed backend URL.
+Use MongoDB Atlas for the database. Configure these environment variables on the backend host:
+- `MONGO_URI`: MongoDB Atlas connection string
+- `DB_NAME`: `workbridge` (or your chosen database name)
+- `JWT_SECRET`: a long, random secret unique to production
+
+Configure `VITE_API_URL` on the frontend host to the deployed backend's API root, including `/api` (for example, `https://your-backend.example.com/api`), then redeploy the frontend. The frontend no longer falls back to localhost in production. New worker accounts receive in-app notifications when businesses post tasks, and businesses receive one when a worker applies.
+
+Google sign-in requires a Google Cloud OAuth Web Client ID. Add the production frontend domain (`https://frontend-zeta-ruddy-68.vercel.app`) and local development origin (`http://localhost:5173`) as authorized JavaScript origins. Set that same client ID as `GOOGLE_CLIENT_ID` on the backend host and `VITE_GOOGLE_CLIENT_ID` on the frontend host, then redeploy both. Until configured, the Google button stays disabled and explains that email/password login is available.
+
+The local `backend/.env` file must use `KEY=value` lines such as `MONGO_URI=...`; never commit it or share its connection string. If a MongoDB URI has already been exposed, rotate its database password before deployment.

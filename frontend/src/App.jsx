@@ -52,6 +52,13 @@ export default function App() {
     return r;
   };
 
+  const googleLogin = async (credential) => {
+    const r = await api.googleLogin(credential);
+    localStorage.setItem("token", r.token);
+    setUser(r.user);
+    return r;
+  };
+
   const register = async (body) => {
     const r = await api.register(body);
     localStorage.setItem("token", r.token);
@@ -65,7 +72,7 @@ export default function App() {
   };
 
   return (
-    <AuthContext.Provider value={{ user, setUser, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, setUser, loading, login, googleLogin, register, logout }}>
       <Routes>
         <Route path="/login" element={user ? <Navigate to="/" /> : <Login />} />
         <Route path="/register" element={user ? <Navigate to="/" /> : <Register />} />

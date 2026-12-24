@@ -6,7 +6,7 @@ import { useAuth } from "../App";
 export default function Register() {
   const { register } = useAuth();
   const nav = useNavigate();
-  const [form, setForm] = useState({ name:"", email:"", password:"", role:"worker", location:"", skills:"", bio:"" });
+  const [form, setForm] = useState({ name:"", email:"", password:"", role:"worker", phone:"", location:"", skills:"", bio:"" });
   const [error, setError] = useState("");
 
   const submit = async e => {
@@ -34,6 +34,7 @@ export default function Register() {
           <div><label>Email</label><input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})}/></div>
           <div><label>Password</label><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></div>
           <div><label>Role</label><select value={form.role} onChange={e=>setForm({...form,role:e.target.value})}><option value="worker">Student / Worker</option><option value="business">Small Business</option></select></div>
+          <div><label>Mobile number</label><input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} placeholder="Include country code"/></div>
           <div><label>Location</label><input value={form.location} onChange={e=>setForm({...form,location:e.target.value})} placeholder="City, India"/></div>
           <div><label>Availability</label><select value={form.availability || "Flexible"} onChange={e=>setForm({...form,availability:e.target.value})}><option>Flexible</option><option>Weekdays</option><option>Weekends</option></select></div>
           <div className="full-col"><label>Skills (comma separated)</label><input value={form.skills} onChange={e=>setForm({...form,skills:e.target.value})} placeholder="Python, React, Excel"/></div>

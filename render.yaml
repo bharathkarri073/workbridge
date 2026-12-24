@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: workbridge-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: waitress-serve --listen=0.0.0.0:$PORT app:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: DB_NAME
+        value: workbridge
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
